@@ -1,0 +1,489 @@
+namespace textbrowser
+
+// Text browser MVP written in Blood.
+// Pipeline concept inspired by kosmonaut (MPL-2.0, architecture only,
+// no code copied); numbered-link UX inspired by w3m (no code copied).
+
+pub struct Page {
+    text: str,
+    links: Vec<str>,
+}
+
+pub fn lower(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= 65 && c <= 90 {
+            out.push_byte(c + 32)
+        } else {
+            out.push_byte(c)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+pub fn decode_entities(s: str) -> str {
+    let out = s.replace("&nbsp;", " ")
+    out = out.replace("&amp;", "&")
+    out = out.replace("&lt;", "<")
+    out = out.replace("&gt;", ">")
+    out = out.replace("&quot;", "\"")
+    out = out.replace("&#39;", "'")
+    out = out.replace("&apos;", "'")
+    out
+}
+
+pub fn origin_of(url: str) -> str {
+    let scheme_end = url.find("://") ?? 0
+    if scheme_end == 0 {
+        return ""
+    }
+    let rest_start = scheme_end + 3
+    let rest = url[rest_start..url.len()]
+    let slash = rest.find("/") ?? rest.len()
+    url[0..rest_start + slash]
+}
+
+pub fn resolve(base: str, href: str) -> str {
+    let h = href.trim()
+    if h.starts_with("http://") || h.starts_with("https://") {
+        return h
+    }
+    if h.starts_with("//") {
+        let scheme_end = base.find("://") ?? 0
+        if scheme_end > 0 {
+            return "${base[0..scheme_end]}:${h}"
+        }
+        return "https:${h}"
+    }
+    let origin = origin_of(base)
+    if h.starts_with("/") {
+        return "${origin}${h}"
+    }
+    if h.starts_with("#") || h.is_empty() {
+        return base.clone()
+    }
+    let last_slash: u64 = 0
+    for i in 0..base.len() {
+        if base.byte(i) == 47 {
+            last_slash = i
+        }
+    }
+    if last_slash == 0 {
+        return "${origin}/${h}"
+    }
+    "${base[0..last_slash + 1]}${h}"
+}
+
+pub fn href_of(tag: str) -> str {
+    let low = lower(tag)
+    let at = low.find("href") ?? low.len()
+    if at >= low.len() {
+        return ""
+    }
+    let i = at + 4
+    while i < tag.len() && tag.byte(i) != 61 {
+        i += 1
+    }
+    if i >= tag.len() {
+        return ""
+    }
+    i += 1
+    while i < tag.len() && (tag.byte(i) == 32 || tag.byte(i) == 9) {
+        i += 1
+    }
+    if i >= tag.len() {
+        return ""
+    }
+    let q = tag.byte(i)
+    if q == 34 || q == 39 {
+        let start = i + 1
+        let j = start
+        while j < tag.len() && tag.byte(j) != q {
+            j += 1
+        }
+        return decode_entities(tag[start..j].clone())
+    }
+    let start = i
+    let j = start
+    while j < tag.len() && tag.byte(j) != 32 && tag.byte(j) != 62 {
+        j += 1
+    }
+    decode_entities(tag[start..j].clone())
+}
+
+pub fn tag_name(tag: str) -> (str, bool) {
+    let t = tag.trim()
+    let closing = t.starts_with("/")
+    let start = if closing { 1 } else { 0 }
+    let i = start
+    while i < t.len() {
+        let c = t.byte(i)
+        let ok = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
+        if !ok {
+            break
+        }
+        i += 1
+    }
+    (lower(t[start..i]), closing)
+}
+
+pub fn clean_lines(raw: str) -> str {
+    let out = ""
+    for line in raw.lines() {
+        let t = line.trim()
+        if !t.is_empty() {
+            if !out.is_empty() {
+                out.push("\n")
+            }
+            out.push(t)
+        }
+    }
+    out
+}
+
+pub fn render(html: str, base: str) -> Page {
+    let out = std.bytes.Bytes.new()
+    let links: Vec<str> = []
+    let skip = ""
+    let i: u64 = 0
+    while i < html.len() {
+        let c = html.byte(i)
+        if c == 60 {
+            let j = i + 1
+            while j < html.len() && html.byte(j) != 62 {
+                j += 1
+            }
+            if j >= html.len() {
+                break
+            }
+            let tag = html[i + 1..j]
+            let (name, closing) = tag_name(tag)
+            if !skip.is_empty() {
+                if closing && name == skip {
+                    skip = ""
+                }
+                i = j + 1
+                continue
+            }
+            if !closing && (name == "script" || name == "style" || name == "noscript") {
+                skip = name
+                i = j + 1
+                continue
+            }
+            if name == "br" {
+                out.push_str("\n")
+            } else if name == "h1" || name == "h2" || name == "h3" || name == "h4" || name == "h5" || name == "h6" {
+                if !closing {
+                    out.push_str("\n\n")
+                    let level = name.byte(1) - 48
+                    for _ in 0..level {
+                        out.push_str("#")
+                    }
+                    out.push_str(" ")
+                } else {
+                    out.push_str("\n")
+                }
+            } else if name == "li" {
+                if !closing {
+                    out.push_str("\n- ")
+                }
+            } else if name == "tr" {
+                if !closing {
+                    out.push_str("\n")
+                }
+            } else if name == "td" || name == "th" {
+                if !closing {
+                    out.push_str(" | ")
+                }
+            } else if name == "a" {
+                if !closing {
+                    let href = href_of(tag)
+                    if !href.is_empty() && !href.starts_with("#") && !href.starts_with("javascript:") {
+                        links.push(resolve(base, href))
+                        out.push_str("[${links.len()}] ")
+                    }
+                }
+            } else if name == "p" || name == "div" || name == "section" || name == "article" || name == "main" || name == "header" || name == "footer" || name == "nav" || name == "ul" || name == "ol" || name == "table" || name == "blockquote" || name == "title" {
+                out.push_str("\n\n")
+            }
+            i = j + 1
+        } else {
+            if skip.is_empty() {
+                out.push_byte(c)
+            }
+            i += 1
+        }
+    }
+    let raw = out.to_str() ?? ""
+    Page { text: clean_lines(decode_entities(raw)), links: links }
+}
+
+pub fn show_page(url: str, page: Page) -> str {
+    let out = "URL: ${url}\n\n${page.text}\n"
+    if !page.links.is_empty() {
+        out.push("\nLinks:\n")
+        for i in 0..page.links.len() {
+            out.push("  [${i + 1}] ${page.links[i]}\n")
+        }
+    }
+    out
+}
+
+pub fn fetch_page(start_url: str) -> (str, Page) needs { std.sys.Net, std.sys.Dns, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.sys.DnsError } {
+    let url = start_url.clone()
+    loop (hop: u64 = 0) {
+        let u = parse_url(url)
+        if u.scheme == "https" {
+            std.sys.Stdio.write_out("HTTPS is not supported in this MVP yet: Blood pkg/http + pkg/tls could not be fetched in this environment (git/codeload failed), and TLS is unaudited pre-alpha. Use an http:// URL, --file, or --stdin.
+")?
+            return (url, Page { text: "", links: [] })
+        }
+        let resp = fetch_http(url)?
+        if (resp.status == 301 || resp.status == 302 || resp.status == 303 || resp.status == 307 || resp.status == 308) && !resp.location.is_empty() && hop < 5 {
+            url = resolve(url, resp.location)
+            continue(hop + 1)
+        }
+        if resp.status >= 400 {
+            std.sys.Stdio.write_out("HTTP ${resp.status} for ${url}
+")?
+        }
+        return (url, render(resp.body, url))
+    }
+}
+
+pub fn read_line() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let buf = std.bytes.Bytes.new()
+    let n = std.sys.Stdio.read_in(mut buf)?
+    if n == 0 {
+        return "q"
+    }
+    let text = buf.to_str()?
+    let lines = text.lines()
+    if lines.is_empty() {
+        return "q"
+    }
+    lines[0].clone().trim()
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.sys.DnsError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() >= 2 && args[0] == "--file" {
+            let html = std.sys.Fs.read_text(args[1])?
+            let url = "file://${args[1]}"
+            std.sys.Stdio.write_out(show_page(url, render(html, url)))?
+            std.sys.Stdio.write_out("
+")?
+            return
+        }
+        if args.len() >= 1 && args[0] == "--stdin" {
+            let html = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+            std.sys.Stdio.write_out(show_page("stdin:", render(html, "stdin:")))?
+            std.sys.Stdio.write_out("
+")?
+            return
+        }
+        let dump = args.len() >= 2 && args[0] == "--dump"
+        let start = if dump { args[1].clone() } else if args.len() >= 1 { args[0].clone() } else { "" }
+        if start.is_empty() {
+            std.sys.Stdio.write_out("Blood textbrowser MVP
+Usage: textbrowser [--dump] http://example.com/
+       textbrowser --file page.html | --stdin < page.html
+Interactive: type a link number, b = back, q = quit, or a new http:// URL.
+")?
+            return
+        }
+        let history: Vec<str> = []
+        let url = start.clone()
+        loop {
+            let (final_url, page) = fetch_page(url)?
+            url = final_url.clone()
+            std.sys.Stdio.write_out(show_page(url, page))?
+            if dump {
+                break
+            }
+            std.sys.Stdio.write_out("
+[link number / b / q / URL] ")?
+            let cmd = read_line()?
+            if cmd == "q" || cmd.is_empty() {
+                break
+            } else if cmd == "b" {
+                if !history.is_empty() {
+                    url = history.pop() ?? url
+                }
+            } else if cmd.starts_with("http://") || cmd.starts_with("https://") {
+                history.push(url.clone())
+                url = cmd.clone()
+            } else {
+                let n = std.num.parse_u64(cmd) ?? 0
+                if n >= 1 && n <= page.links.len() {
+                    history.push(url.clone())
+                    url = page.links[n - 1].clone()
+                } else {
+                    std.sys.Stdio.write_out("Unknown command or link number.
+")?
+                    break
+                }
+            }
+        }
+    }
+}
+
+test "render heading paragraph list table links" {
+    let page = render("<html><head><title>T</title><style>x{}</style></head><body><h1>Hello &amp; welcome</h1><p>First para.</p><ul><li>One</li><li>Two</li></ul><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table><a href=\"/next\">Next</a> <a href=\"https://example.com/x\">Ext</a><script>bad()</script></body></html>", "https://example.com/dir/page")
+    assert page.text.contains("# Hello & welcome")
+    assert page.text.contains("- One")
+    assert page.text.contains("| A | B")
+    assert !page.text.contains("bad()")
+    assert page.links.len() == 2
+    assert page.links[0] == "https://example.com/next"
+    assert page.links[1] == "https://example.com/x"
+}
+
+test "resolve relative" {
+    assert resolve("https://example.com/a/b.html", "c.html") == "https://example.com/a/c.html"
+    assert resolve("https://example.com/a/b.html", "//cdn.example.com/x") == "https://cdn.example.com/x"
+}
+
+pub struct UrlParts {
+    scheme: str,
+    host: str,
+    port: u64,
+    path: str,
+}
+
+pub fn parse_url(url: str) -> UrlParts {
+    let scheme = "http"
+    let rest = url.clone()
+    let at = url.find("://") ?? url.len()
+    if at < url.len() {
+        scheme = lower(url[0..at].clone())
+        rest = url[at + 3..url.len()].clone()
+    }
+    let slash = rest.find("/") ?? rest.len()
+    let authority = rest[0..slash].clone()
+    let path = if slash < rest.len() { rest[slash..rest.len()].clone() } else { "/" }
+    let colon = authority.find(":") ?? authority.len()
+    let host = authority[0..colon].clone()
+    let port = if colon < authority.len() {
+        std.num.parse_u64(authority[colon + 1..authority.len()].clone()) ?? 80
+    } else if scheme == "https" {
+        443
+    } else {
+        80
+    }
+    UrlParts { scheme: scheme, host: host, port: port, path: path }
+}
+
+pub fn header_value(headers: str, key: str) -> str {
+    let want = lower(key)
+    for line in headers.lines() {
+        let colon = line.find(":") ?? line.len()
+        if colon < line.len() && lower(line[0..colon].clone().trim()) == want {
+            return line[colon + 1..line.len()].clone().trim()
+        }
+    }
+    ""
+}
+
+pub fn dechunk(body: str) -> str {
+    let out = ""
+    let rest = body.clone()
+    loop {
+        let eol = rest.find("\r\n") ?? rest.len()
+        if eol >= rest.len() {
+            break
+        }
+        let size_text = rest[0..eol].clone().trim()
+        let size = std.num.parse_u64_radix(size_text, 16) ?? 0
+        if size == 0 {
+            break
+        }
+        let start = eol + 2
+        let end = start + size
+        if end > rest.len() {
+            out.push(rest[start..rest.len()].clone())
+            break
+        }
+        out.push(rest[start..end].clone())
+        if end + 2 >= rest.len() {
+            break
+        }
+        rest = rest[end + 2..rest.len()].clone()
+    }
+    out
+}
+
+pub struct Response {
+    status: u64,
+    location: str,
+    body: str,
+}
+
+pub fn fetch_http(url: str) -> Response needs { std.sys.Net, std.sys.Dns, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.sys.DnsError } {
+    let u = parse_url(url)
+    let proxy = std.os.env("http_proxy") ?? ""
+    let connect_host = u.host.clone()
+    let connect_port = u.port
+    let target = u.path.clone()
+    if !proxy.is_empty() && u.host != "127.0.0.1" && u.host != "localhost" {
+        let p = parse_url(proxy)
+        connect_host = p.host.clone()
+        connect_port = p.port
+        target = url.clone()
+    }
+    let addrs = std.sys.Dns.resolve(connect_host)?
+    let ip_text = ""
+    for a in addrs {
+        if !a.contains(":") {
+            ip_text = a.clone()
+            break
+        }
+    }
+    if ip_text.is_empty() && !addrs.is_empty() {
+        ip_text = addrs[0].clone()
+    }
+    let ip = std.sys.Ipv4Addr.parse(ip_text)?
+    let addr = std.sys.SocketAddr.V4 { ip: ip, port: connect_port.to_u16() }
+    let fd = std.sys.Net.connect(addr, .Some(std.os.Timespec { sec: 10, nsec: 0 }))?
+    defer std.sys.Net.close_quiet(move fd)
+    let host_header = if u.port == 80 { u.host.clone() } else { "${u.host}:${u.port}" }
+    let req = "GET ${target} HTTP/1.1\r\nHost: ${host_header}\r\nUser-Agent: BloodTextBrowser/0.1 (pre-alpha MVP)\r\nAccept: text/html, text/plain\r\nConnection: close\r\n\r\n"
+    std.sys.Net.send(fd, std.bytes.of_str(req))?
+    let buf = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Net.recv_upto(fd, mut buf, 16384)?
+        if n == 0 || buf.len() > 2097152 {
+            break
+        }
+    }
+    let raw = buf.to_str() ?? ""
+    let split = raw.find("\r\n\r\n") ?? raw.len()
+    let headers = if split < raw.len() { raw[0..split].clone() } else { raw.clone() }
+    let body = if split + 4 <= raw.len() { raw[split + 4..raw.len()].clone() } else { "" }
+    let first = headers.lines()
+    let status: u64 = 0
+    if !first.is_empty() {
+        let f = first[0].split(" ")
+        if f.len() >= 2 {
+            status = std.num.parse_u64(f[1]) ?? 0
+        }
+    }
+    if lower(header_value(headers, "transfer-encoding")).contains("chunked") {
+        body = dechunk(body)
+    }
+    Response { status: status, location: header_value(headers, "location"), body: body }
+}
+
+test "url parts" {
+    let u = parse_url("http://example.com:8080/a/b?x=1")
+    assert u.scheme == "http"
+    assert u.host == "example.com"
+    assert u.port == 8080
+    assert u.path == "/a/b?x=1"
+}
+
+test "chunked decode" {
+    assert dechunk("5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n") == "hello world"
+}
