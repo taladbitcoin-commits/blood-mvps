@@ -3,7 +3,7 @@
 Two small MVP prototypes written in [Blood](https://github.com/anomalyco/blood),
 a pre-alpha programming language. Built and tested locally on Linux x86-64
 with Blood **0.0.23**, and upgrade-tested on copies with **0.0.25**, **0.0.26**
-and **0.0.28** (0 source files changed each time; tests 4/4, `blood check` and
+**0.0.28** and **0.0.30** (0 source files changed each time; tests 4/4, `blood check` and
 `blood build` passed for both).
 
 > Blood is pre-alpha with no backward-compatibility guarantee before 1.0,
@@ -23,7 +23,7 @@ only, no code copied); numbered-link UX inspired by w3m (no code copied).
   Also `--file page.html`, `--stdin`, and `--dump <url>`.
 - Tests: 4 passed, including following a link to a second page on a local
   HTTP server and fetching `http://example.com/`.
-- Binary size: 455,064 bytes (0.0.23), 460,528 bytes (0.0.26), 448,064 bytes (0.0.28).
+- Binary size: 455,064 bytes (0.0.23), 460,528 bytes (0.0.26), 448,064 bytes (0.0.28), 263,568 bytes (0.0.30).
 - A tiny two-page test site is in `textbrowser/demo-site/`.
 
 **Limits:** `http://` only — **no HTTPS**. Blood's `pkg/http` + `pkg/tls`
@@ -48,7 +48,7 @@ bottom (MIT) and Tipjai Task
   uptime, RAM used/total/available, process count, and the top 10
   processes by RSS. `--watch` refreshes continuously.
 - Tests: 4 passed.
-- Binary size: 429,792 bytes (0.0.23), 433,856 bytes (0.0.26), 400,312 bytes (0.0.28).
+- Binary size: 429,792 bytes (0.0.23), 433,856 bytes (0.0.26), 400,312 bytes (0.0.28), 206,808 bytes (0.0.30).
 - Measured in `--watch` mode: about 2.2 MB RSS, with no CPU-tick increase
   over 5 seconds.
 
@@ -64,7 +64,7 @@ blood build -o ./sysmonitor
 
 ## Rebuild and test
 
-With Blood (tested 0.0.23–0.0.28) and Clang 16+:
+With Blood (tested 0.0.23–0.0.30) and Clang 16+:
 
 ```sh
 cd textbrowser && blood test && blood check && blood build -o ./textbrowser
